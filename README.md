@@ -1,199 +1,104 @@
-# 🏥 Sistema Clínico Multi-Tenant & Agendamento Inteligente
+# 🏥 Sistema Clínico Multi-Tenant
 
-> Plataforma clínica multi-especialidade (Dermatologia e Odontologia), construída com isolamento lógico de dados (*multi-tenancy*), motor de agendamento online com cálculo em tempo real de horários disponíveis (*slots*), portal do paciente e painel de atendimento para profissionais e recepção.
+Plataforma de agendamento para clínicas (Dermatologia e Odontologia) em que **uma única API atende várias clínicas com os dados isolados entre si**. O paciente agenda pela página pública, e profissionais e recepção atendem por um painel próprio de cada clínica.
 
-![React](https://img.shields.io/badge/React-18.3-61DAFB?logo=react&logoColor=black)
-![Vite](https://img.shields.io/badge/Vite-8.1-646CFF?logo=vite&logoColor=white)
+<!-- TODO: link do deploy + print da tela de agendamento -->
+
 ![Django](https://img.shields.io/badge/Django-6.0-092E20?logo=django&logoColor=white)
-![Django REST Framework](https://img.shields.io/badge/DRF-3.17-red?logo=django&logoColor=white)
-![JWT Authentication](https://img.shields.io/badge/Auth-SimpleJWT-black?logo=jsonwebtokens)
-![Multi-Tenancy](https://img.shields.io/badge/Architecture-Multi--Tenant-blue)
+![DRF](https://img.shields.io/badge/DRF-3.17-red?logo=django&logoColor=white)
+![React](https://img.shields.io/badge/React-18.3-61DAFB?logo=react&logoColor=black)
+![JWT](https://img.shields.io/badge/Auth-SimpleJWT-black?logo=jsonwebtokens)
 
----
+## O que ele faz
 
-## 🌟 Destaques do Projeto
+- **Agendamento público:** o paciente escolhe dia e horário, e a conta dele é criada na mesma requisição, já com os tokens JWT
+- **Horários livres calculados na hora:** a API monta os slots a partir do horário de funcionamento (8h às 18h) e da duração da consulta (20 min na Dermatologia, 40 min na Odontologia), descartando os já ocupados e os que já passaram
+- **Horário ocupado é recusado** com HTTP 409 Conflict
+- **Painel por clínica:** profissional e recepção veem só a fila, os pacientes e as métricas da própria clínica
+- **Portal do paciente:** consultas agendadas e cancelamento
 
-### 1. 🏢 Arquitetura Multi-Tenant por Coluna
-- Modelo centralizado em **Banco Único** com isolamento de dados transparente via entidade `Clinica`.
-- Os atendimentos, pacientes e filas da **Dermatologia** nunca se misturam com os da **Odontologia**.
-- O sistema suporta profissionais dedicados por clínica e usuários com visão Master (*Admin Geral*).
+## Decisões técnicas
 
-### 2. ⏱️ Motor de Agendamento com Cálculo Dinâmico de Slots
-- **Slots flexíveis por especialidade:**
-  - 🩺 **Dermatologia:** Slots de **20 minutos** por consulta.
-  - 🦷 **Odontologia:** Slots de **40 minutos** por consulta.
-- A API calcula os horários vagos em tempo real com base no horário de funcionamento (08h às 18h), descartando horários já reservados e horários que já passaram no dia atual.
-- **Prevenção de Double-Booking:** Transações atômicas com tratamento de concorrência (`HTTP 409 Conflict`).
+**Multi-tenancy por coluna.** Banco único, com `Paciente`, `Agendamento` e `Usuario` ligados a uma `Clinica`. É mais simples de migrar e consultar do que um schema por clínica quando há poucas clínicas.
 
-### 3. 👤 Portal do Paciente & Criação Automática de Acesso
-- O visitante pode escolher o dia e o horário conveniente diretamente pela Landing Page institucional.
-- Ao confirmar o agendamento, o sistema cria sua conta com senha e já envia os tokens JWT para login imediato.
-- No **Portal do Paciente**, é possível acompanhar consultas agendadas e realizar cancelamentos com um clique.
+**A clínica vem do token, nunca da requisição.** O back-end ignora qualquer `clinica_id` enviado no corpo e usa a clínica do usuário autenticado. Tentar ler ou alterar um registro de outra clínica retorna 404, sem confirmar que ele existe (proteção contra IDOR/BOLA).
 
-### 4. 🩺 "Duas Janelas" de Atendimento (Painel Profissional & Recepção)
-- Ao logar como profissional ou recepcionista da Dermatologia, o sistema renderiza automaticamente o tema, métricas e fila de espera da **Dermatologia**.
-- Ao logar como profissional da Odontologia, a interface assume o ecossistema da **Odontologia**.
-- Botões de ação rápida: **Confirmar Chegada na Recepção**, **Atender/Concluir** e **Cancelar**.
+**Fail-closed.** Um usuário sem clínica vinculada recebe `queryset.none()`, e não a base inteira.
 
-### 5. 🔐 Autenticação Robusta JWT com Interceptor Axios
-- Rotação de tokens (`access` e `refresh`).
-- Fila assíncrona de requisições no frontend: quando o token expira, requisições simultâneas aguardam a renovação sem deslogar o usuário ou gerar falhas na tela.
+**Outras validações:**
+- Um profissional não consegue vincular um paciente de outra clínica (validação no serializer)
+- No agendamento público, se o e-mail já tem conta, a senha é conferida antes de associar a consulta
+- Dados pessoais dos pacientes só são acessíveis pela equipe da clínica (403 para pacientes)
+- Proteção contra abuso no cálculo de slots
 
----
+## Testes
 
-## 📐 Arquitetura do Sistema
+31 testes automatizados:
 
-```mermaid
-flowchart TD
-    subgraph Frontend["💻 Frontend (React + Vite)"]
-        LP[Landing Page Institucional\nAlternância Dermato / Odonto]
-        MOD[Modal de Agendamento Online\nCálculo de Slots em Tempo Real]
-        PP[Portal do Paciente\nHistórico e Cancelamentos]
-        DASH[Dashboard da Clínica\nFila de Atendimento do Dia]
-    end
-
-    subgraph Backend["⚙️ Backend (Django REST Framework)"]
-        AUTH[SimpleJWT\nLogin & Refresh Interceptor]
-        MT[Multi-Tenancy Filter\nIsolamento por Clínica]
-        SLOT[Motor de Slots\nHorários Livres vs Ocupados]
-    end
-
-    subgraph Banco["🗄️ Banco de Dados"]
-        DB[(PostgreSQL / SQLite)]
-    end
-
-    LP --> MOD
-    MOD -->|POST /api/clinicas/:slug/agendar/| SLOT
-    SLOT --> DB
-    AUTH --> MT
-    MT --> DASH
-    MOD --> PP
-```
-
----
-
-## 🛡️ Segurança de Dados, Multi-Tenancy & OWASP API Compliance
-
-A plataforma foi arquitetada seguindo princípios estritos de cibersegurança e isolamento lógico (LGPD):
-
-* **Derivação Estrita de Escopo por Token:** O backend ignora IDs de clínicas injetados no corpo da requisição e deriva a clínica exclusivamente a partir do token JWT autenticado.
-* **Proteção contra BOLA / IDOR (OWASP API1):** Tentativas de acessar, editar ou cancelar recursos de outro tenant retornam imediatamente `HTTP 404 Not Found`.
-* **Mitigação de Account Takeover (ATO):** O fluxo público de agendamento valida credenciais via hash criptográfico (`check_password`) antes de associar agendamentos a usuários pré-existentes.
-* **Prevenção de Vínculo Cruzado:** Validação em nível de serializer que impede profissionais de uma clínica de associarem pacientes pertencentes a outros tenants.
-* **Arquitetura Fail-Closed:** Usuários sem tenant atribuído recebem `queryset.none()` por padrão, eliminando risco de exposição acidental da base.
-* **Proteção de Dados Pessoais (LGPD):** Endpoints com dados sensíveis (PII) são restritos operacionalmente à equipe clínica (`IsClinicStaff`), retornando `403 Forbidden` para pacientes.
-
----
-
-## 🧪 Engenharia de Software e Testes Automatizados (31 Testes)
-
-Suíte completa de testes automatizados cobrindo fluxos críticos de negócio e segurança:
-* **Agendamentos (16 testes):** Testes de isolamento entre tenants, tentativas de violação de IDOR, cancelamento e portal do paciente.
-* **Pacientes (6 testes):** Isolamento de prontuários, bloqueio de pacientes comuns e comportamento fail-closed.
-* **Clínicas (5 testes):** Proteção contra Account Takeover, prevenção de *double-booking* (`HTTP 409 Conflict`) e proteção contra DoS em cálculo de slots.
-* **Usuários (4 testes):** Autenticação, endpoint `/me` e integridade cadastral.
+| App | Testes | O que cobrem |
+|---|---|---|
+| Agendamentos | 16 | Isolamento entre clínicas, tentativas de IDOR, cancelamento, portal do paciente |
+| Pacientes | 6 | Isolamento, bloqueio de pacientes comuns, fail-closed |
+| Clínicas | 5 | Horário ocupado (409), tomada de conta no agendamento público, abuso no cálculo de slots |
+| Usuários | 4 | Autenticação, `/me` e cadastro |
 
 ```bash
-# Executar a suíte de testes
+cd backend
 poetry run python manage.py test
 ```
 
----
+## Como rodar
 
-## 🔑 Contas de Demonstração Rápidas
-
-Para facilitar a avaliação por recrutadores e testes rápidos, o projeto já inclui um comando de *seed* com as seguintes contas pré-configuradas:
-
-| Perfil | Usuário | Senha | Clínica Vinculada | O que visualiza |
-|---|---|---|---|---|
-| **Profissional Dermato** | `dermato` | `dermato123` | Dermatologia | Janela e fila de Dermatologia (slots 20m) |
-| **Profissional Odonto** | `odonto` | `odonto123` | Odontologia | Janela e fila de Odontologia (slots 40m) |
-| **Recepção Dermato** | `recep_dermato` | `recep123` | Dermatologia | Fila de espera e check-in Dermato |
-| **Recepção Odonto** | `recep_odonto` | `recep123` | Odontologia | Fila de espera e check-in Odonto |
-| **Admin Geral** | `admin` | `admin123` | Master (Todas) | Alternância livre entre clínicas |
-| **Paciente Demo** | `paciente` | `paciente123` | - | Portal do Paciente com consultas agendadas |
-
-> 💡 *Na tela de login, há botões de 1 clique para preencher qualquer uma dessas credenciais instantaneamente!*
-
----
-
-## 🚀 Como Executar o Projeto Localmente
-
-### Pré-requisitos
-- Python 3.12+ (ou 3.14)
-- Node.js 18+ e npm
-
----
-
-### 1. Backend (Django)
+**Pré-requisitos:** Python 3.12+, Node.js 18+.
 
 ```bash
-# Entrar no diretório do backend
+# Back-end (porta 8000)
 cd backend
-
-# Instalar dependências (via Poetry ou pip)
-poetry install
-# ou: pip install -r requirements.txt
-
-# Executar as migrações do banco
+poetry install                       # ou: pip install -r requirements.txt
 poetry run python manage.py migrate
-
-# Popular o banco com as clínicas e dados demo
 poetry run python manage.py seed_data
-
-# Iniciar o servidor da API (porta 8000)
 poetry run python manage.py runserver
-```
 
----
-
-### 2. Frontend (React + Vite)
-
-```bash
-# Entrar no diretório do frontend
+# Front-end (porta 5173), em outro terminal
 cd Recep
-
-# Instalar as dependências
 npm install
-
-# Iniciar o servidor de desenvolvimento
 npm run frontend
 ```
 
-Abra no navegador: `http://localhost:5173`
+Abra `http://localhost:5173`.
 
----
+### Contas de demonstração (criadas pelo `seed_data`)
 
-## 📡 Principais Endpoints da API
+| Perfil | Usuário | Senha |
+|---|---|---|
+| Profissional Dermatologia | `dermato` | `dermato123` |
+| Profissional Odontologia | `odonto` | `odonto123` |
+| Recepção Dermatologia | `recep_dermato` | `recep123` |
+| Recepção Odontologia | `recep_odonto` | `recep123` |
+| Admin geral | `admin` | `admin123` |
+| Paciente | `paciente` | `paciente123` |
 
-- `GET /api/clinicas/` - Lista as clínicas ativas.
-- `GET /api/clinicas/{slug}/horarios-disponiveis/?data=AAAA-MM-DD` - Retorna horários livres calculados para a data.
-- `POST /api/clinicas/{slug}/agendar/` - Agendamento público com criação de conta para o paciente.
-- `GET /api/usuarios/me/` - Retorna dados do usuário autenticado e sua clínica.
-- `GET /api/agendamentos/` - Lista agendamentos filtrados pela clínica do profissional logado.
-- `GET /api/agendamentos/meus/` - Lista agendamentos do paciente logado.
-- `POST /api/agendamentos/{id}/cancelar/` - Cancela um agendamento.
-- `PATCH /api/agendamentos/{id}/status/` - Atualiza o status (`agendado` ➔ `confirmado` ➔ `realizado`).
-- `POST /api/token/` - Autenticação JWT (`access` e `refresh`).
+A tela de login tem botões para preencher essas contas com um clique.
 
----
+## Principais endpoints
 
-## 🛠️ Tecnologias Utilizadas
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/clinicas/{slug}/horarios-disponiveis/?data=AAAA-MM-DD` | Horários livres do dia |
+| POST | `/api/clinicas/{slug}/agendar/` | Agendamento público com criação de conta |
+| GET | `/api/agendamentos/` | Agendamentos da clínica do usuário logado |
+| GET | `/api/agendamentos/meus/` | Agendamentos do paciente logado |
+| POST | `/api/agendamentos/{id}/cancelar/` | Cancela um agendamento |
+| PATCH | `/api/agendamentos/{id}/status/` | `agendado` → `confirmado` → `realizado` |
+| POST | `/api/token/` | Login (JWT access e refresh) |
 
-- **Frontend:** React 18, Vite, React Router DOM 6, React Icons, Axios.
-- **Backend:** Python, Django 6, Django REST Framework, Django SimpleJWT, Django-Cors-Headers.
-- **Banco de Dados:** SQLite (modo desenvolvimento ágil) com suporte configurado para PostgreSQL.
+## Stack
 
----
+**Back-end:** Python, Django 6, Django REST Framework, SimpleJWT · **Banco:** SQLite em desenvolvimento, com suporte a PostgreSQL · **Front-end:** React 18, Vite, React Router, Axios (com renovação automática do token)
 
-## 🤝 Equipe de Desenvolvimento
+## Equipe
 
-Este projeto foi construído colaborativamente a duas mãos, unindo esforços no desenvolvimento fullstack, arquitetura de software e design de banco de dados. 
+Projeto desenvolvido em dupla:
 
-| 🧑‍💻 **Jonathan Duarte** | 🧑‍💻 **Ramon Nogueira** |
-| :--- | :--- |
-| ✉️ devjonathanduarte@gmail.com | ✉️️ [ramonrnassc@gmail.com] |
-| 🐙 [GitHub](https://github.com/Johnny-Duart) | 🐙 [GitHub](https://github.com/RamonNogueira83) |
-| 💼 [LinkedIn](https://www.linkedin.com/in/johnny-duart/) | 💼 [LinkedIn](https://www.linkedin.com/in/ramon-nogueira-98a1a6404/) |
-
-> *Trabalhar em dupla nos permitiu aplicar boas práticas de versionamento (Git/GitHub), code review e divisão eficiente de tarefas ao longo do ciclo de vida da aplicação.*
+- **Jonathan Duarte** ([GitHub](https://github.com/Johnny-Duart) · [LinkedIn](https://www.linkedin.com/in/johnny-duart/)): back-end (API, modelagem, multi-tenancy, motor de horários, segurança e testes) e integração do front-end com a API
+- **Ramon Nogueira** ([GitHub](https://github.com/RamonNogueira83) · [LinkedIn](https://www.linkedin.com/in/ramon-nogueira-98a1a6404/)): ideia do projeto e criação do front-end
