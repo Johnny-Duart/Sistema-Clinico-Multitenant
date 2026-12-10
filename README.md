@@ -13,7 +13,7 @@ Plataforma de agendamento para clínicas (Dermatologia e Odontologia) em que **u
 
 - **Agendamento público:** o paciente escolhe dia e horário, e a conta dele é criada na mesma requisição, já com os tokens JWT
 - **Horários livres calculados na hora:** a API monta os slots a partir do horário de funcionamento (8h às 18h) e da duração da consulta (20 min na Dermatologia, 40 min na Odontologia), descartando os já ocupados e os que já passaram
-- **Horário ocupado é recusado** com HTTP 409 Conflict
+- **Sem agendamento duplicado, mesmo com requisições simultâneas:** o banco garante um único agendamento ativo por horário (`UniqueConstraint` parcial), e a API responde 409 Conflict
 - **Painel por clínica:** profissional e recepção veem só a fila, os pacientes e as métricas da própria clínica
 - **Portal do paciente:** consultas agendadas e cancelamento
 
@@ -33,13 +33,13 @@ Plataforma de agendamento para clínicas (Dermatologia e Odontologia) em que **u
 
 ## Testes
 
-31 testes automatizados:
+36 testes automatizados:
 
 | App | Testes | O que cobrem |
 |---|---|---|
-| Agendamentos | 16 | Isolamento entre clínicas, tentativas de IDOR, cancelamento, portal do paciente |
+| Agendamentos | 20 | Isolamento entre clínicas, tentativas de IDOR, cancelamento, portal do paciente, horário único (banco e API) |
 | Pacientes | 6 | Isolamento, bloqueio de pacientes comuns, fail-closed |
-| Clínicas | 5 | Horário ocupado (409), tomada de conta no agendamento público, abuso no cálculo de slots |
+| Clínicas | 6 | Horário ocupado (409), corrida simulada no agendamento público, tomada de conta, abuso no cálculo de slots |
 | Usuários | 4 | Autenticação, `/me` e cadastro |
 
 ```bash
