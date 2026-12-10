@@ -1,4 +1,6 @@
 from datetime import time, timedelta
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework import status
@@ -140,3 +142,33 @@ class ClinicaAndPublicBookingSecurityTests(APITestCase):
             f"/api/clinicas/{clinica_invalida.slug}/horarios-disponiveis/?data={amanha}"
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_corrida_no_agendamento_publico_retorna_409_sem_deixar_conta_orfa(self):
+        """Simula duas requisições simultâneas: a checagem em Python não vê o
+        conflito (o outro paciente gravou logo depois dela), mas o banco recusa."""
+        horario = (timezone.now() + timedelta(days=1)).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+        primeiro = Paciente.objects.create(
+            clinica=self.clinica, nome="Primeiro Paciente", cpf="11144477735"
+        )
+        Agendamento.objects.create(
+            clinica=self.clinica, paciente=primeiro, data_hora=horario, status="agendado"
+        )
+
+        payload = {
+            "nome": "Paciente Concorrente",
+            "cpf": "22255588896",
+            "email": "concorrente@teste.com",
+            "senha": "SenhaForte123!",
+            "data_hora": horario.isoformat(),
+        }
+        with patch("clinicas.views.horario_ocupado", return_value=False):
+            response = self.client.post(
+                f"/api/clinicas/{self.clinica.slug}/agendar/", data=payload, format="json"
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertFalse(Usuario.objects.filter(email="concorrente@teste.com").exists())
+        self.assertFalse(Paciente.objects.filter(cpf="22255588896").exists())
+        self.assertEqual(Agendamento.objects.filter(data_hora=horario).count(), 1)

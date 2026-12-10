@@ -1,6 +1,6 @@
 from datetime import datetime, time, timedelta
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
@@ -14,6 +14,18 @@ from .models import Clinica
 from .serializers import ClinicaSerializer
 
 Usuario = get_user_model()
+
+MENSAGEM_HORARIO_OCUPADO = "Este horário acabou de ser reservado. Por favor, escolha outro."
+
+
+def horario_ocupado(clinica, data_hora):
+    """Checagem rápida para a mensagem amigável. Quem garante a regra sob
+    concorrência é a UniqueConstraint do model Agendamento."""
+    return (
+        Agendamento.objects.filter(clinica=clinica, data_hora=data_hora)
+        .exclude(status="cancelado")
+        .exists()
+    )
 
 
 class ClinicaViewSet(viewsets.ReadOnlyModelViewSet):
@@ -141,14 +153,9 @@ class AgendarPublicoView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        horario_ocupado = Agendamento.objects.filter(
-            clinica=clinica,
-            data_hora=data_hora,
-        ).exclude(status="cancelado").exists()
-
-        if horario_ocupado:
+        if horario_ocupado(clinica, data_hora):
             return Response(
-                {"erro": "Este horário acabou de ser reservado. Por favor, escolha outro."},
+                {"erro": MENSAGEM_HORARIO_OCUPADO},
                 status=status.HTTP_409_CONFLICT,
             )
 
@@ -202,15 +209,25 @@ class AgendarPublicoView(APIView):
             paciente.usuario = usuario
             paciente.save()
 
-        agendamento = Agendamento.objects.create(
-            clinica=clinica,
-            paciente=paciente,
-            data_hora=data_hora,
-            duracao_minutos=clinica.duracao_slot_minutos,
-            observacoes=observacoes,
-            status="agendado",
-            status_pagamento="pendente",
-        )
+        try:
+            with transaction.atomic():
+                agendamento = Agendamento.objects.create(
+                    clinica=clinica,
+                    paciente=paciente,
+                    data_hora=data_hora,
+                    duracao_minutos=clinica.duracao_slot_minutos,
+                    observacoes=observacoes,
+                    status="agendado",
+                    status_pagamento="pendente",
+                )
+        except IntegrityError:
+            # Outra requisição reservou o horário entre a checagem e a gravação.
+            # Desfaz a transação inteira para não deixar usuário/paciente órfão.
+            transaction.set_rollback(True)
+            return Response(
+                {"erro": MENSAGEM_HORARIO_OCUPADO},
+                status=status.HTTP_409_CONFLICT,
+            )
 
         return Response(
             {

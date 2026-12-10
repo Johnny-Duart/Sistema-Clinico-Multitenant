@@ -1,11 +1,39 @@
 from datetime import datetime
+from django.db import IntegrityError, transaction
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from .models import Agendamento
 from .serializers import AgendamentoSerializer
+
+
+class HorarioOcupado(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Já existe um agendamento ativo nesta clínica neste horário."
+    default_code = "horario_ocupado"
+
+
+def _existe_conflito(clinica, data_hora, ignorar_id=None):
+    conflitos = Agendamento.objects.filter(clinica=clinica, data_hora=data_hora).exclude(
+        status="cancelado"
+    )
+    if ignorar_id is not None:
+        conflitos = conflitos.exclude(pk=ignorar_id)
+    return conflitos.exists()
+
+
+def salvar_sem_conflito(salvar, clinica, data_hora, ignorar_id=None):
+    """Executa `salvar()` e converte a violação da UniqueConstraint de horário
+    em HTTP 409. Outros erros de integridade continuam subindo normalmente."""
+    try:
+        with transaction.atomic():
+            return salvar()
+    except IntegrityError:
+        if _existe_conflito(clinica, data_hora, ignorar_id):
+            raise HorarioOcupado()
+        raise
 
 
 class AgendamentoViewSet(viewsets.ModelViewSet):
@@ -44,6 +72,18 @@ class AgendamentoViewSet(viewsets.ModelViewSet):
 
         return queryset.order_by("data_hora")
 
+    def _salvar(self, serializer, **kwargs):
+        instancia = serializer.instance
+        dados = {**serializer.validated_data, **kwargs}
+        clinica = dados.get("clinica", getattr(instancia, "clinica", None))
+        data_hora = dados.get("data_hora", getattr(instancia, "data_hora", None))
+        salvar_sem_conflito(
+            lambda: serializer.save(**kwargs),
+            clinica,
+            data_hora,
+            ignorar_id=instancia.pk if instancia else None,
+        )
+
     def perform_create(self, serializer):
         user = self.request.user
 
@@ -57,13 +97,13 @@ class AgendamentoViewSet(viewsets.ModelViewSet):
                 raise PermissionDenied(
                     "Usuário sem clínica vinculada não possui permissão para cadastrar agendamentos."
                 )
-            serializer.save(clinica=user.clinica)
+            self._salvar(serializer, clinica=user.clinica)
         else:
             paciente = serializer.validated_data.get("paciente")
             if "clinica" not in serializer.validated_data and paciente and paciente.clinica:
-                serializer.save(clinica=paciente.clinica)
+                self._salvar(serializer, clinica=paciente.clinica)
             else:
-                serializer.save()
+                self._salvar(serializer)
 
     def perform_update(self, serializer):
         user = self.request.user
@@ -71,9 +111,9 @@ class AgendamentoViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Pacientes não possuem permissão para editar agendamentos diretamente.")
 
         if getattr(user, "role", "") != "admin" and not user.is_superuser:
-            serializer.save(clinica=self.get_object().clinica)
+            self._salvar(serializer, clinica=self.get_object().clinica)
         else:
-            serializer.save()
+            self._salvar(serializer)
 
     def perform_destroy(self, instance):
         user = self.request.user
@@ -139,5 +179,10 @@ class AgendamentoViewSet(viewsets.ModelViewSet):
             )
 
         agendamento.status = novo_status
-        agendamento.save()
+        salvar_sem_conflito(
+            agendamento.save,
+            agendamento.clinica,
+            agendamento.data_hora,
+            ignorar_id=agendamento.pk,
+        )
         return Response(self.get_serializer(agendamento).data)
