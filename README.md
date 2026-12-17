@@ -100,5 +100,5 @@ A tela de login tem botões para preencher essas contas com um clique.
 
 Projeto desenvolvido em dupla:
 
-- **Jonathan Duarte** ([GitHub](https://github.com/Johnny-Duart) · [LinkedIn](https://www.linkedin.com/in/johnny-duart/)): back-end (API, modelagem, multi-tenancy, motor de horários, segurança e testes) e integração do front-end com a API
-- **Ramon Nogueira** ([GitHub](https://github.com/RamonNogueira83) · [LinkedIn](https://www.linkedin.com/in/ramon-nogueira-98a1a6404/)): ideia do projeto e criação do front-end
+- [Jonathan Duarte](https://www.linkedin.com/in/johnny-duart/): back-end (API, modelagem, multi-tenancy, motor de horários, segurança e testes) e integração do front-end com a API
+- [Ramon Nogueira](https://www.linkedin.com/in/ramon-nogueira-98a1a6404/): ideia do projeto e criação do front-end
